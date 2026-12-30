@@ -1796,7 +1796,11 @@ pub(crate) fn effects_from_blocks(
             && w.can_grief(m.id)
             && level.random().next_int_bound(100).unwrap_or(1) == 0
         {
-            events.push(MobEvent::CrackTurtleEgg { pos: [x, y, z] });
+            let pos = horizon_core::position::BlockPos::new(x, y, z);
+            let state = w.world.block(x, y, z);
+            if !crate::landing::turtle_eggs_kept(w.loop_context, m.id, pos, state, None) {
+                events.push(MobEvent::CrackTurtleEgg { pos: [x, y, z] });
+            }
         }
     }
     // The walk below changes the mob only at the blocks `MobInside::entity_inside`

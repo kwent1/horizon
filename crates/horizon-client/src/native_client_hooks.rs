@@ -30,6 +30,8 @@ pub struct NativeClientHooks {
     /// and its reason. The connection thread calls it.
     pub player_login_start: fn(&str, &str, i32, &str, &mut bool, &mut Option<crate::text::Text>),
     pub farmland_trample: fn(&LoopContext, u32, [i32; 3], u32, f64, &mut bool),
+    pub turtle_egg_trample:
+        fn(&LoopContext, mod_api::EntityRef, BlockPos, BlockStateId, Option<f64>, &mut bool),
     pub has_mods: fn() -> bool,
     pub player_name_format: fn(&LoopContext, &crate::text::Text, &mut crate::text::Text),
     pub player_tab_list_name_format: fn(&LoopContext, u128, &str, &mut Option<crate::text::Text>),
@@ -234,6 +236,19 @@ pub(crate) fn farmland_trample(
 ) {
     if let Some(hooks) = HOOKS.get() {
         (hooks.farmland_trample)(context, entity, pos, state, distance, cancel);
+    }
+}
+
+pub(crate) fn turtle_egg_trample(
+    context: &LoopContext,
+    entity: mod_api::EntityRef,
+    pos: BlockPos,
+    state: BlockStateId,
+    distance: Option<f64>,
+    cancel: &mut bool,
+) {
+    if let Some(hooks) = HOOKS.get() {
+        (hooks.turtle_egg_trample)(context, entity, pos, state, distance, cancel);
     }
 }
 

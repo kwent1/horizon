@@ -23,6 +23,16 @@ thread_local! {
     /// with.
     static ITEM_ASKS: std::cell::RefCell<Vec<(&'static str, String, bool)>> =
         const { std::cell::RefCell::new(Vec::new()) };
+    /// What the installed `turtle_egg_trample` was asked on this thread.
+    static EGG_ASKS: std::cell::RefCell<Vec<EggAsk>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+/// A `turtle_egg_trample` ask: the entity, the eggs' position and the fall's distance.
+pub(crate) type EggAsk = (u32, horizon_core::position::BlockPos, Option<f64>);
+
+/// The turtle eggs this thread was asked about since the last call, oldest first.
+pub(crate) fn egg_asks() -> Vec<EggAsk> {
+    EGG_ASKS.with_borrow_mut(std::mem::take)
 }
 
 /// The last velocity passed to `living_jump_velocity` on this thread's server side.
@@ -61,6 +71,23 @@ pub(crate) fn answering(hook: &str, answers: &str) -> LoopContext {
     let inputs = std::sync::Arc::new(LoadInputs::new(Default::default(), settings));
     LoadContext::new(DataLoadOrigin::ServerDataLoad, inputs, [])
         .loop_context(LoopSide::Server, ["item_parts"])
+}
+
+/// A server loop context under which the installed `rules_mod` hooks answer.
+pub(crate) fn ruled() -> LoopContext {
+    static NEXT: AtomicUsize = AtomicUsize::new(0);
+    let settings = std::env::temp_dir().join(format!(
+        "horizon-rules-mod-{}-{}",
+        std::process::id(),
+        NEXT.fetch_add(1, Ordering::Relaxed)
+    ));
+    std::fs::create_dir_all(settings.join("rules_mod")).unwrap();
+    std::fs::write(settings.join("rules_mod/stack"), "1").unwrap();
+    let inputs = std::sync::Arc::new(LoadInputs::new(Default::default(), settings));
+    let mut context = LoadContext::new(DataLoadOrigin::ServerDataLoad, inputs, [])
+        .loop_context(LoopSide::Server, ["rules_mod"]);
+    context.prediction_epoch = Some(1);
+    context
 }
 
 /// Record the ask, then answer what the `item_parts` setting `hook` gives `stack`'s item, if
@@ -137,6 +164,10 @@ pub(crate) fn install() {
                 *reason = api.and_then(|text| crate::api_text::to_engine(&text).ok());
             },
             farmland_trample: |context, _, _, _, _, cancel| {
+                *cancel = context.setting("rules_mod", "stack").is_some();
+            },
+            turtle_egg_trample: |context, entity, pos, _, distance, cancel| {
+                EGG_ASKS.with_borrow_mut(|asks| asks.push((entity.id(), pos, distance)));
                 *cancel = context.setting("rules_mod", "stack").is_some();
             },
             has_mods: || CANCEL_CARRIED.get(),

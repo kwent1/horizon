@@ -1839,7 +1839,8 @@ impl Game<'_> {
         } else {
             a.enchantment_fall_distance += (a.previous.y - a.position.y).max(0.0);
         }
-        let landed = a.on_ground && a.enchantment_fall_distance > 0.0;
+        let fall = a.enchantment_fall_distance;
+        let landed = a.on_ground && fall > 0.0;
         if a.on_ground {
             a.enchantment_fall_distance = 0.0;
         }
@@ -1848,7 +1849,7 @@ impl Game<'_> {
         if landed {
             self.armor_stand_location_effects(i, true);
         }
-        self.armor_stand_turtle_eggs(i, landed)?;
+        self.armor_stand_turtle_eggs(i, landed.then_some(fall))?;
         if landed {
             let stand = &self.armor_stands[i];
             let (position, bounds) = (stand.position, stand.bounds());
@@ -2183,7 +2184,7 @@ impl Game<'_> {
     /// in 100 while it is on the ground (`LivingEntity.aiStep`'s
     /// `applyEffectsFromBlocks`, after `travel`, so a marker that has landed
     /// still steps). `canDestroyEgg` wants mob griefing before the level's roll.
-    fn armor_stand_turtle_eggs(&mut self, i: usize, landed: bool) -> Result<()> {
+    fn armor_stand_turtle_eggs(&mut self, i: usize, landed: Option<f64>) -> Result<()> {
         let stand = &self.armor_stands[i];
         if !stand.on_ground || self.remote.is_some() || self.options.execution_role.is_client() {
             return Ok(());
@@ -2220,7 +2221,8 @@ impl Game<'_> {
         {
             self.brittle_ice_step(p)?;
         }
-        for chance in [landed.then_some(3), Some(100)].into_iter().flatten() {
+        for fall in [landed.map(Some), Some(None)].into_iter().flatten() {
+            let chance = if fall.is_some() { 3 } else { 100 };
             let egg = self
                 .pack
                 .assets
@@ -2234,7 +2236,16 @@ impl Game<'_> {
                     .bool_at(horizon_client::gamerules::vanilla::MOB_GRIEFING)
                 && self.world.random.next_int_bound(chance).unwrap_or(1) == 0
             {
-                self.crack_turtle_egg([p.x, p.y, p.z])?;
+                let kept = horizon_client::landing::turtle_eggs_kept(
+                    &self.loop_context,
+                    self.armor_stands[i].id,
+                    p,
+                    self.world.block(p.x, p.y, p.z),
+                    fall,
+                );
+                if !kept {
+                    self.crack_turtle_egg([p.x, p.y, p.z])?;
+                }
             }
         }
         Ok(())
@@ -5579,6 +5590,10 @@ mod postbaseline_lodestone_controls {
         );
     }
 }
+
+#[cfg(test)]
+#[path = "tests/turtle_egg_trample_tests.rs"]
+mod turtle_egg_trample_tests;
 
 #[cfg(test)]
 mod stand_shulker_join_order_tests {

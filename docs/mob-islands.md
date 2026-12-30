@@ -187,6 +187,7 @@ What a mod can run in a mob's turn: the hooks of its tick, `native_living_change
 `native_living_heal`, `native_living_breathe`, `native_living_drown`, `native_living_fall`,
 `native_living_death_message`, `native_living_incoming_damage`, `native_living_damage_pre` and
 `native_living_knockback`; the hooks of its move, `native_trample` (farmland it falls on),
+`native_turtle_egg_trample` (eggs it steps or falls on),
 `native_block_step_on` (a content mod's block it touches), and the block parts it asks there,
 `native_fall_on`, `native_bounce_on`, `native_step_on` and `native_entity_inside` (the block it
 lands on, the one it bounces off, the one underfoot, and the ones its sweep crosses).

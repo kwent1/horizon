@@ -10,7 +10,7 @@ use horizon_core::{
     position::BlockPos,
     random::RandomSource,
 };
-use horizon_world::native_load_context::LoopContext;
+use horizon_world::native_load_context::{LoopContext, LoopSide};
 use horizon_world::{
     block_entity_push::BlockPushWorld,
     block_landing::{
@@ -37,6 +37,39 @@ pub fn native_farmland_trample(
     cancel: &mut bool,
 ) {
     crate::native_client_hooks::farmland_trample(context, entity, pos, state, distance, cancel);
+}
+
+/// Whether a mod keeps the turtle eggs at `pos` (`state`) from breaking under entity `id`, asked
+/// once the roll of its fall over `distance`, or of its step (`None`), has won. Only a server's
+/// level breaks eggs, so a client predicting a move asks nobody.
+pub fn turtle_eggs_kept(
+    context: &LoopContext,
+    id: u32,
+    pos: BlockPos,
+    state: BlockStateId,
+    distance: Option<f64>,
+) -> bool {
+    let mut cancel = false;
+    if context.side() == LoopSide::Server
+        && let Some(epoch) = context.prediction_epoch
+    {
+        let entity = mod_api::EntityRef::new(mod_api::WorldEpoch::new(epoch), id);
+        native_turtle_egg_trample(context, entity, pos, state, distance, &mut cancel);
+    }
+    cancel
+}
+
+/// Called on the server before an entity's step or landing breaks a turtle egg.
+#[inline(never)]
+pub fn native_turtle_egg_trample(
+    context: &LoopContext,
+    entity: mod_api::EntityRef,
+    pos: BlockPos,
+    state: BlockStateId,
+    distance: Option<f64>,
+    cancel: &mut bool,
+) {
+    crate::native_client_hooks::turtle_egg_trample(context, entity, pos, state, distance, cancel);
 }
 
 /// A living entity is about to handle a fall (`LivingFallEvent`). Mods may
@@ -586,6 +619,20 @@ impl BlockLandingWorld for MotionWorld<'_, '_, '_> {
     fn entity_dimensions(&self) -> (f32, f32) {
         (self.player.dimensions.width, self.player.dimensions.height)
     }
+    fn cancel_turtle_egg_trample(
+        &mut self,
+        position: BlockPos,
+        state: BlockStateId,
+        distance: Option<f64>,
+    ) -> bool {
+        turtle_eggs_kept(
+            self.loop_context,
+            self.player.entity_id as u32,
+            position,
+            state,
+            distance,
+        )
+    }
     fn cancel_farmland_trample(
         &mut self,
         position: BlockPos,
@@ -973,6 +1020,108 @@ mod tests {
             MotionEvent::Fall(FallEvent::BlockFallSound { position, state })
                 if *position == pos && *state == egg
         )));
+    }
+
+    /// `turtle_egg_trample` is asked once a player's step or landing has won its roll, and a
+    /// cancel leaves the eggs, their sound, particles and game event out; the fall still hurts.
+    #[test]
+    #[ignore = "daily"]
+    fn a_mod_keeps_turtle_eggs_from_a_players_step_and_landing() {
+        use crate::native_client_hooks::test_hooks as hooks;
+        use crate::{assets::Assets, motion::MotionResources, world::World};
+        use horizon_core::random::{LegacyRandom, LevelRandom};
+        hooks::install();
+        let root = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../.local/horizon-client")
+            .join(horizon_core::VANILLA_VERSION);
+        let assets = Assets::load(&root).unwrap();
+        let render = assets
+            .reload(&horizon_assets::resource_source::ResourceRoot::directory(
+                root.to_path_buf(),
+            ))
+            .unwrap();
+        let collision = crate::collisions::load(&root, assets.registry).unwrap();
+        let resources = MotionResources::load(&root, &assets).unwrap();
+        let egg = assets
+            .registry
+            .default_state("minecraft:turtle_egg")
+            .unwrap();
+        let pos = BlockPos::new(4, 64, 4);
+        let kept = hooks::ruled();
+        // A client predicting the same move breaks no egg, and asks nobody.
+        let mut client = (*crate::test_resources::loop_context(LoopSide::Client)).clone();
+        client.prediction_epoch = Some(1);
+        hooks::egg_asks();
+        assert!(!turtle_eggs_kept(&client, 9, pos, egg, None));
+        assert_eq!(hooks::egg_asks(), []);
+        let mut vanilla = crate::test_resources::server_loop_context().clone();
+        vanilla.prediction_epoch = Some(1);
+        for (context, cancelled) in [(&vanilla, false), (&kept, true)] {
+            for fall in [Some(7.0), None] {
+                let mut scene = World::test_scene(&assets, &render, 1).unwrap();
+                scene.set(pos.x, pos.y, pos.z, egg).unwrap();
+                let chance = if fall.is_some() { 3 } else { 100 };
+                let land = |scene: &mut World, seed: i64| {
+                    scene.random = LevelRandom::for_level(LegacyRandom::new(seed));
+                    let mut player =
+                        crate::motion::PlayerMotion::new(&resources, Vec3::new(4.5, 64.5, 4.5))
+                            .unwrap();
+                    player.entity_id = 9;
+                    let mut world = MotionWorld {
+                        entities: &[],
+                        player: &mut player,
+                        scene,
+                        assets: &assets,
+                        collision_binding: &collision,
+                        resources: &resources,
+                        health: &resources.health,
+                        tag_items: None,
+                        block_registries: None,
+                        loop_context: context,
+                        damage_hooks: &crate::health::DamageHooks::NONE,
+                    };
+                    if let Some(distance) = fall {
+                        FallDamageWorld::fall_on(&mut world, egg, pos, distance).unwrap();
+                    } else {
+                        resources
+                            .landing
+                            .step_on(&mut world, egg, pos, LandingEntityKind::Player)
+                            .unwrap();
+                    }
+                    player
+                };
+                let wins = |seed: &i64| {
+                    LevelRandom::for_level(LegacyRandom::new(*seed))
+                        .next_int_bound(chance)
+                        .unwrap()
+                        == 0
+                };
+                hooks::egg_asks();
+                // A roll that breaks nothing asks nobody.
+                land(&mut scene, (0..).find(|seed| !wins(seed)).unwrap());
+                assert_eq!(hooks::egg_asks(), []);
+                let player = land(&mut scene, (0..).find(wins).unwrap());
+                assert_eq!(hooks::egg_asks(), [(9, pos, fall)]);
+                assert_eq!(scene.block(4, 64, 4) == egg, cancelled, "{fall:?}");
+                let broke = player.events.iter().any(|event| {
+                    matches!(
+                        event,
+                        MotionEvent::Fall(
+                            FallEvent::Write { .. }
+                                | FallEvent::Destroy { .. }
+                                | FallEvent::BlockEvent { .. }
+                                | FallEvent::LevelEvent { .. }
+                                | FallEvent::Sound {
+                                    sound: SceneSound::Block(LandingSound::TurtleEggBreak),
+                                    ..
+                                }
+                        )
+                    )
+                });
+                assert_eq!(broke, !cancelled, "{fall:?}: {:?}", player.events);
+                assert_eq!(player.health.health() < 20.0, fall.is_some());
+            }
+        }
     }
 
     /// `DedicatedServer.isUnderSpawnProtection`: the square of `radius`

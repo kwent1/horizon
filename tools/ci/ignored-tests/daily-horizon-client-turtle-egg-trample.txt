@@ -1,0 +1,4 @@
+# Turtle egg trample hook checks for horizon-rust/horizon#18954: they need prepared resources.
+# PACKAGE TEST TARGET daily REASON; exact logical libtest identities, sorted.
+horizon-client game::armor_stands::turtle_egg_trample_tests::a_mod_keeps_turtle_eggs_under_a_mob_and_an_armor_stand lib daily resources
+horizon-client-lib landing::tests::a_mod_keeps_turtle_eggs_from_a_players_step_and_landing lib daily resources

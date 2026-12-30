@@ -100,6 +100,16 @@ pub trait BlockLandingWorld: BlockPushWorld {
     ) -> bool {
         false
     }
+    /// Whether a mod keeps the turtle eggs at `_position` from breaking under this entity: asked
+    /// once vanilla's checks and roll have passed. `_distance` is the fall's, `None` for a step.
+    fn cancel_turtle_egg_trample(
+        &mut self,
+        _position: BlockPos,
+        _state: BlockStateId,
+        _distance: Option<f64>,
+    ) -> bool {
+        false
+    }
     /// Whether `state`'s template must not change it here: the block belongs to a mod that is
     /// off ([`crate::level::LevelAccess::template_suppressed`]). The landing entity is still hurt.
     fn template_suppressed(&self, _state: BlockStateId) -> bool {
@@ -289,11 +299,12 @@ impl BlockLandingRegistry {
         entity: LandingEntityKind,
     ) -> Result<(), LandingError<W::Error>> {
         if let Rule::TurtleEgg { remaining } = self.state(state)?.rule {
-            self.destroy_egg(world, remaining, state, position, entity, 100)?;
+            self.destroy_egg(world, remaining, state, position, entity, None)?;
         }
         Ok(())
     }
-    /// `TurtleEggBlock.destroyEgg`: one egg breaks with chance 1 in `randomness`.
+    /// `TurtleEggBlock.destroyEgg`: one egg breaks, one time in 100 for a step and
+    /// one in 3 for a fall (`fall` is its distance), unless a mod keeps the eggs.
     fn destroy_egg<W: BlockLandingWorld>(
         &self,
         world: &mut W,
@@ -301,7 +312,7 @@ impl BlockLandingRegistry {
         state: BlockStateId,
         position: BlockPos,
         entity: LandingEntityKind,
-        randomness: i32,
+        fall: Option<f64>,
     ) -> Result<(), LandingError<W::Error>> {
         if !world.is_server_level()
             || matches!(entity, LandingEntityKind::Turtle | LandingEntityKind::Bat)
@@ -316,7 +327,11 @@ impl BlockLandingRegistry {
         } else {
             entity.living() && world.mob_griefing().map_err(LandingError::World)?
         };
-        if allowed && world.random_int(randomness).map_err(LandingError::World)? == 0 {
+        let randomness = if fall.is_some() { 3 } else { 100 };
+        if allowed
+            && world.random_int(randomness).map_err(LandingError::World)? == 0
+            && !world.cancel_turtle_egg_trample(position, state, fall)
+        {
             let sound = world.known_sound(LandingSound::TurtleEggBreak);
             let pitch = 0.9f32 + world.random_float().map_err(LandingError::World)? * 0.2f32;
             world
@@ -451,7 +466,7 @@ impl BlockLandingRegistry {
             }
             Rule::TurtleEgg { remaining } => {
                 if entity != LandingEntityKind::Zombie {
-                    self.destroy_egg(world, remaining, state, position, entity, 3)?;
+                    self.destroy_egg(world, remaining, state, position, entity, Some(distance))?;
                 }
             }
         }

@@ -410,6 +410,18 @@ pub(crate) fn install_client_hooks() {
             let context = reader.context();
             mod_api::dispatch_farmland_trample(&context, entity, pos, state, distance, cancel);
         },
+        turtle_egg_trample: |context, entity, pos, state, distance, cancel| {
+            if !mod_api::__private::listened(mod_api::HookId::TurtleEggTrample) {
+                return;
+            }
+            use game::api_values::TryIntoApi;
+            let Ok(state) = state.try_into_api() else {
+                return;
+            };
+            let reader = horizon_client_render::api_context::LoopReader(context);
+            let context = reader.context();
+            mod_api::dispatch_turtle_egg_trample(&context, entity, pos, state, distance, cancel);
+        },
         has_mods: || !mod_api::__private::mods().is_empty(),
         player_name_format: |context, username, displayname| {
             use game::api_values::{TryIntoApi, TryIntoEngine};

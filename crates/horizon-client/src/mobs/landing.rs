@@ -106,6 +106,20 @@ impl BlockLandingWorld for MobLanding<'_, '_, '_> {
     fn entity_dimensions(&self) -> (f32, f32) {
         (self.mob.width(), self.mob.height())
     }
+    fn cancel_turtle_egg_trample(
+        &mut self,
+        position: BlockPos,
+        state: BlockStateId,
+        distance: Option<f64>,
+    ) -> bool {
+        crate::landing::turtle_eggs_kept(
+            self.w.loop_context,
+            self.mob.id,
+            position,
+            state,
+            distance,
+        )
+    }
     fn cancel_farmland_trample(
         &mut self,
         position: BlockPos,

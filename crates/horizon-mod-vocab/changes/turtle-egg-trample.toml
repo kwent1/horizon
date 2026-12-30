@@ -1,0 +1,3 @@
+ids = ["hook:turtle_egg_trample", "type:TurtleEggTrampleEvent"]
+why = "A mod can keep turtle eggs from being trampled and learns which entity stepped or fell on them (#18954). entity_change_block_pre hears only a player break eggs, after the break sound; a mob or an armor stand was not asked about at all."
+migrate = "Additive hook with no effect when no mod listens."
